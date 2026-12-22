@@ -350,3 +350,52 @@ describe('dialogs opened from the popover', () => {
     teardown();
   });
 });
+
+describe('typing in the Framing box', () => {
+  const box = (host: any) => host.tabs[0].root.querySelector('#mt-framing') as HTMLTextAreaElement;
+  const framingSends = (host: any) => host.sent.filter((m: any) => m.type === 'update_settings' && 'framing' in m);
+
+  test('updates arriving meanwhile leave the text and the box alone, and show once it is left', async () => {
+    const host = createHost();
+    const teardown = setup(host.ctx);
+    host.fromBackend(stateFor('c1', []));
+    const el = box(host);
+    el.focus();
+    el.value = 'My new framing';
+    el.dispatchEvent(new Event('input'));
+
+    host.fromBackend(stateFor('c1', ['Tone: Grim']));
+    host.fromBackend({ type: 'presets_list', presets: [] });
+    expect(box(host)).toBe(el);
+    expect(el.value).toBe('My new framing');
+
+    el.dispatchEvent(new Event('change'));
+    el.blur();
+    expect(framingSends(host).at(-1).framing).toBe('My new framing');
+    await sleep(250);
+    // Redrawn, and the save isn't confirmed yet: still the typed text.
+    expect(box(host)).not.toBe(el);
+    expect(box(host).value).toBe('My new framing');
+    expect(host.tabs[0].root.textContent).toContain('1 mode on in this chat');
+    teardown();
+  });
+
+  test('once saved, a later change from elsewhere (such as Reset) shows', () => {
+    const host = createHost();
+    const teardown = setup(host.ctx);
+    host.fromBackend(stateFor('c1', []));
+    const el = box(host);
+    el.value = 'Mine';
+    el.dispatchEvent(new Event('input'));
+    el.dispatchEvent(new Event('change'));
+    const withFraming = (framing: string) => {
+      const s = stateFor('c1', []);
+      s.settings.framing = framing;
+      return s;
+    };
+    host.fromBackend(withFraming('Mine'));
+    host.fromBackend(withFraming(''));
+    expect(box(host).value).toBe('');
+    teardown();
+  });
+});

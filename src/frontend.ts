@@ -56,6 +56,11 @@ export function setup(ctx: SpindleFrontendContext) {
   let pickerBlocks: BlockOption[] | null = null;
   let pickerBlockId = '';
   let pickerError = '';
+  // Framing text typed but not confirmed saved by the backend yet.
+  let framingDraft: string | null = null;
+  let framingEl: HTMLTextAreaElement | null = null;
+  let renderAfterTyping = false;
+  let renderTimer: ReturnType<typeof setTimeout> | undefined;
 
   // Helper: send message to backend, always including chatId
   function send(payload: Record<string, any>) {
@@ -323,6 +328,7 @@ export function setup(ctx: SpindleFrontendContext) {
   unsubs.push(ctx.onBackendMessage((payload: any) => {
     if (payload.type === 'state_update') {
       state = payload as StateUpdate;
+      if (framingDraft === state.settings.framing) framingDraft = null; // saved
       // Always sync chatId from backend
       if (state.chatId) currentChatId = state.chatId;
       updateBadge();
@@ -554,8 +560,17 @@ export function setup(ctx: SpindleFrontendContext) {
   }
 
   // ===== Settings Tab =====
+  function isTypingFraming(): boolean {
+    if (!framingEl?.isConnected) return false;
+    return (framingEl.getRootNode() as Document | ShadowRoot).activeElement === framingEl;
+  }
+
   function renderSettingsTab() {
     if (!tab) return;
+    // Redrawing replaces the Framing box, which would drop the text, the
+    // cursor and a half-typed Chinese/Japanese word. Wait until it's left.
+    if (isTypingFraming()) { renderAfterTyping = true; return; }
+    renderAfterTyping = false;
     const root = tab.root as HTMLElement;
     root.innerHTML = '';
     const container = el('div', 'mt-root');
@@ -616,10 +631,20 @@ export function setup(ctx: SpindleFrontendContext) {
     framingInput.id = 'mt-framing';
     framingLabel.htmlFor = framingInput.id;
     framingInput.rows = 4;
-    framingInput.value = s.settings.framing;
+    framingInput.value = framingDraft ?? s.settings.framing;
+    framingEl = framingInput;
     framingInput.placeholder = '[Setting rules for this story…]\n{{modes}}';
-    framingInput.addEventListener('change', () =>
-      send({ type: 'update_settings', framing: framingInput.value }));
+    framingInput.addEventListener('input', () => { framingDraft = framingInput.value; });
+    framingInput.addEventListener('change', () => {
+      framingDraft = framingInput.value;
+      send({ type: 'update_settings', framing: framingInput.value });
+    });
+    framingInput.addEventListener('blur', () => {
+      if (!renderAfterTyping) return;
+      // A moment later, so a click that left the box still reaches its button.
+      clearTimeout(renderTimer);
+      renderTimer = setTimeout(renderSettingsTab, 200);
+    });
     framingWrap.append(framingLabel, framingInput);
     prompt.appendChild(framingWrap);
     prompt.appendChild(richText(el('p', 'mt-hint'),
@@ -1446,6 +1471,7 @@ export function setup(ctx: SpindleFrontendContext) {
 
   // Cleanup
   return () => {
+    clearTimeout(renderTimer);
     for (const unsub of unsubs.splice(0)) {
       try { unsub(); } catch { /* the host may have released it already */ }
     }

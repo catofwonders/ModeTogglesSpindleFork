@@ -161,17 +161,49 @@ async function forEachChatWithModes(change: (modes: ChatModes) => boolean): Prom
 }
 
 // ===== Storage Helpers =====
-async function loadConfig(): Promise<void> {
+// Until config.json has been read, `config` holds only defaults, and saving
+// them would wipe the user's modes, presets and framing. So nothing is saved
+// before a successful load (see saveConfig), and a failed load is retried.
+let configLoaded = false;
+let configLoading: Promise<boolean> | null = null;
+
+/** Loads config.json once. False = it exists but couldn't be read; call again to retry. */
+function ensureConfigLoaded(): Promise<boolean> {
+  if (configLoaded) return Promise.resolve(true);
+  configLoading ??= loadConfig()
+    .then(() => true, (e) => {
+      spindle.log.error(`Could not read config.json; nothing will be saved until it can be: ${e}`);
+      return false;
+    })
+    .finally(() => { configLoading = null; });
+  return configLoading;
+}
+
+// The stored settings, or {} on a first run. Throws when the file is there but
+// can't be read. (storage.getJson's fallback can't tell those two apart.)
+async function readStoredConfig(): Promise<Partial<Config>> {
+  let raw: string;
   try {
-    // storage.read() now throws on a missing file; getJson handles
-    // read + parse + fallback in one call (Lumiverse 1.0 storage API).
-    const parsed = await spindle.storage.getJson<Partial<Config>>('config.json', { fallback: {} });
-    if (parsed && typeof parsed === 'object') {
-      config = { ...config, ...parsed };
-    }
+    raw = await spindle.storage.read('config.json');
   } catch (e) {
-    spindle.log.warn('Could not load config, using defaults');
+    if (await spindle.storage.exists('config.json')) throw e;
+    return {};
   }
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+  } catch { /* handled below */ }
+  // Damaged: retrying won't help, so start fresh, but keep the text first.
+  const copy = `config.damaged-${Date.now()}.json`;
+  await spindle.storage.write(copy, raw);
+  spindle.log.error(`config.json is damaged; its text was kept as ${copy}`);
+  toast.error(`Mode Toggles: the settings file was damaged, so settings start fresh. The old file was kept as "${copy}" in the extension's storage.`);
+  return {};
+}
+
+async function loadConfig(): Promise<void> {
+  config = { ...config, ...await readStoredConfig() };
+  configLoaded = true;
 
   // Backwards compat: ensure presets exists on old configs
   if (!config.presets) config.presets = {};
@@ -227,8 +259,15 @@ const configWrites = createWriteQueue();
 
 function saveConfig(): Promise<void> {
   return configWrites(async () => {
+    if (!configLoaded) {
+      spindle.log.warn('Settings not saved: config.json has not been read yet');
+      return;
+    }
     try {
-      await spindle.storage.setJson('config.json', config, { indent: 2 });
+      // Lumiverse empties a file before writing it, so a crash mid-save would
+      // damage it. Write a second file, then swap it in.
+      await spindle.storage.setJson('config.new.json', config, { indent: 2 });
+      await spindle.storage.move('config.new.json', 'config.json');
     } catch (e) {
       spindle.log.error(`Failed to save config: ${e}`);
     }
@@ -677,6 +716,7 @@ function runStartupWork(): Promise<void> {
 async function resolveModesMacro(
   ctx: { chatId?: unknown; env?: { extra?: { userId?: unknown } } } | undefined,
 ): Promise<string> {
+  await ensureConfigLoaded();
   noteUser(ctx?.env?.extra?.userId);
   const chatId = typeof ctx?.chatId === 'string' && ctx.chatId ? ctx.chatId : currentChatId;
   await loadChat(chatId);
@@ -827,8 +867,13 @@ async function listAllPresets(): Promise<Array<{ id: string; name: string }>> {
 }
 
 spindle.onFrontendMessage(async (payload: any, userId?: string) => {
+  const loaded = await ensureConfigLoaded();
   // Capture userId for operator-scoped extensions
   noteUser(userId);
+  if (!loaded) {
+    toast.error("Mode Toggles: couldn't read your saved settings, so nothing was changed. Try again, or restart Lumiverse.");
+    return;
+  }
 
   // Authoritative chatId: getActive() > payload.chatId > cached currentChatId.
   // This protects against stale frontend chatIds after rapid chat switches.
@@ -1423,7 +1468,7 @@ spindle.permissions.onDenied(({ permission, operation }) => {
 
 // ===== Init =====
 (async () => {
-  await loadConfig();
+  await ensureConfigLoaded();
   await loadCoreModesFromStorage();
 
   // Resolve the real active chatId immediately

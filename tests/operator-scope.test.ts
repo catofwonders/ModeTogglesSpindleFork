@@ -24,11 +24,13 @@ function needUser(userId?: string) {
 
 const spindle = {
   storage: {
-    async getJson(path: string, opts: { fallback: unknown }) {
-      return files.has(path) ? JSON.parse(files.get(path)!) : opts.fallback;
-    },
     async setJson(path: string, value: unknown) { files.set(path, JSON.stringify(value)); },
-    async read() { throw new Error('missing'); },
+    async exists(path: string) { return files.has(path); },
+    async move(from: string, to: string) { files.set(to, files.get(from)!); files.delete(from); },
+    async read(path: string) {
+      if (!files.has(path)) throw new Error('missing');
+      return files.get(path)!;
+    },
   },
   chats: {
     async get(id: string, userId?: string) {
