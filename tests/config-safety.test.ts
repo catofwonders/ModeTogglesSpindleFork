@@ -59,7 +59,8 @@ test('settings that cannot be read are left alone, and load on the next try', as
 
   app.disk.readFails = false;
   await app.send({ type: 'update_settings', sortMode: 'flat' });
-  expect(app.config()).toEqual({ ...JSON.parse(SAVED), sortMode: 'flat' });
+  // Settings from before 1.5.0 have no labelRules; it is added, switched off.
+  expect(app.config()).toEqual({ ...JSON.parse(SAVED), sortMode: 'flat', labelRules: false });
 });
 
 test('a damaged settings file is kept as a copy', async () => {

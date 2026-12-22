@@ -22,6 +22,7 @@ interface StateUpdate {
     loadCoreModes: boolean;
     sortMode: 'group' | 'flat';
     framing: string;
+    labelRules: boolean;
   };
   presetBlocks: Array<{ presetId: string; presetName: string; blockName: string }>;
 }
@@ -675,6 +676,10 @@ export function setup(ctx: SpindleFrontendContext) {
     prompt.appendChild(framingWrap);
     prompt.appendChild(richText(el('p', 'mt-hint'),
       'Sent around your modes. Put {{modes}} where they go, or leave it out to add them at the end. Leave empty if your preset already frames {{modes}}.'));
+    prompt.appendChild(settingRow('Label each rule',
+      'Gives each mode family a heading and puts the level you picked first.',
+      switchControl(s.settings.labelRules, 'Label each rule',
+        (on) => send({ type: 'update_settings', labelRules: on }))));
     prompt.appendChild(button('Show what gets sent', 'mt-btn-block', () => send({ type: 'request_preview' })));
     container.appendChild(prompt);
 

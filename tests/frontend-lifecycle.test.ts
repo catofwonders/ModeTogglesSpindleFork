@@ -124,7 +124,7 @@ function stateFor(chatId: string, on: string[]) {
     })),
     activeCount: on.length,
     presets: [], undoAvailable: false, undoLabel: '',
-    settings: { loadCoreModes: true, sortMode: 'group', framing: '{{modes}}' },
+    settings: { loadCoreModes: true, sortMode: 'group', framing: '{{modes}}', labelRules: false },
     presetBlocks: [],
   };
 }

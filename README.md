@@ -52,7 +52,7 @@ Mode Toggles does not inject anything on its own. Add the macro to your preset w
 
 How the macro behaves:
 
-- It outputs **only the descriptions** of the modes that are ON in the current chat, separated by blank lines. Mode names and groups are not included.
+- It outputs **only the descriptions** of the modes that are ON in the current chat, separated by blank lines. Mode names and groups are not included, unless **Label each rule** is on (see below).
 - It outputs **nothing** when no modes are ON, so any framing you write around it will still appear. Keep the framing short or neutral.
 - It updates automatically when you toggle modes or switch chats.
 
@@ -61,6 +61,18 @@ How the macro behaves:
 The **Framing** box in the drawer tab holds text that is sent together with your modes, wherever `{{modes}}` is. Put `{{modes}}` in it where the modes go, or leave it out to add the modes after the framing. Macros such as `{{user}}` are resolved as usual. Nothing is sent, framing included, when no modes are ON.
 
 Leave it empty if your preset already has framing written around `{{modes}}`, or the framing is sent twice.
+
+## Label each rule (optional)
+
+Normally a family's modes are sent as one paragraph without a name: its `0` mode first, then the levels that are on. **Label each rule**, under the Framing box, sends each family like this instead, so the level you picked is easier to find:
+
+```
+## Cosmic Reach: Slight
+(the text of "Cosmic Reach 1: Slight")
+How this works: (the text of "Cosmic Reach 0: ...")
+```
+
+With several levels on, each one is on its own line after its name. The mode texts stay as written. It is off by default. If your framing says that everything after it is a rule, add that the headings are only labels.
 
 ## Seeing what gets sent
 
@@ -107,10 +119,11 @@ The **Mode Toggles** tab in the drawer contains:
 - **Load Core (Default) Modes**: show or hide the built-in modes (your custom modes stay)
 - **Mode list order**: by group or one flat A→Z list
 - **Framing** (see above)
+- **Label each rule** (see above)
 - **Show what gets sent** (see above)
 - **Keep {{modes}} inside a preset block** (see above)
 - **Remove All Custom Modes**
-- **Reset to Defaults**: clears custom modes, the framing and every chat's toggles; presets and preset-block choices are kept
+- **Reset to Defaults**: clears custom modes, the framing, the label setting and every chat's toggles; presets and preset-block choices are kept
 
 ## Writing your own modes
 

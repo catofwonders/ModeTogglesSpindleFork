@@ -1,6 +1,7 @@
 declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 
 import { familyOf, naturalCompare } from './search';
+import { labelledRules } from './layout';
 import { ChatModeStore, createWriteQueue, type ChatModes } from './chat-store';
 import {
   applyFraming, blockNotes, editBlockContent, findAssignedBlock, pickableBlocks, withModesTag, withoutAddedModesTag,
@@ -45,6 +46,8 @@ interface Config {
   // where the modes go; without it the modes follow the framing. Empty = the
   // modes alone, as before.
   framing: string;
+  // Send each family under a heading, chosen levels first (see layout.ts).
+  labelRules: boolean;
   // Per preset (by preset id): the block that holds {{modes}}.
   presetBlocks: Record<string, BlockAssignment>;
 }
@@ -58,6 +61,7 @@ let config: Config = {
   chatStates: {},
   presets: {},
   framing: '',
+  labelRules: false,
   presetBlocks: {},
 };
 
@@ -209,6 +213,7 @@ async function loadConfig(): Promise<void> {
   if (!config.presets) config.presets = {};
   if (!config.chatStates || typeof config.chatStates !== 'object') config.chatStates = {};
   if (typeof config.framing !== 'string') config.framing = '';
+  if (typeof config.labelRules !== 'boolean') config.labelRules = false;
   if (!config.presetBlocks || typeof config.presetBlocks !== 'object') config.presetBlocks = {};
 
   let dirty = false;
@@ -601,6 +606,7 @@ function sendStateToFrontend(): void {
       loadCoreModes: config.loadCoreModes,
       sortMode: config.sortMode,
       framing: config.framing,
+      labelRules: config.labelRules,
     },
     presetBlocks: Object.entries(config.presetBlocks)
       .map(([presetId, a]) => ({ presetId, presetName: a.presetName, blockName: a.blockName }))
@@ -621,6 +627,8 @@ function sendStateToFrontend(): void {
 //  - modes without a family are one paragraph each;
 //  - groups (A-Z, like the menu) are separated by a "~ ~ ~" break line (not "* * *",
 //    which markdown viewers turn into an invisible rule).
+// With "Label each rule" on, families get a heading and their levels come first
+// instead (see layout.ts); the group breaks stay.
 function buildModesRawText(chatId: string): string {
   // Master switch: when Mode Toggles is disabled the macro emits nothing.
   if (!config.enabled) return '';
@@ -636,6 +644,12 @@ function buildModesRawText(chatId: string): string {
 
   const sections: string[] = [];
   for (const g of Array.from(groups.keys()).sort(naturalCompare)) {
+    if (config.labelRules) {
+      sections.push(labelledRules(groups.get(g)!.map((m) => ({
+        name: m.name, description: m.description.replace(/\s+/g, ' ').trim(),
+      }))).join('\n\n'));
+      continue;
+    }
     const paragraphs: string[] = [];
     let currentFamily: string | null = null;
     for (const m of groups.get(g)!) {
@@ -942,6 +956,7 @@ spindle.onFrontendMessage(async (payload: any, userId?: string) => {
       if (payload.loadCoreModes !== undefined) config.loadCoreModes = payload.loadCoreModes;
       if (payload.sortMode !== undefined) config.sortMode = payload.sortMode === 'flat' ? 'flat' : 'group';
       if (typeof payload.framing === 'string') config.framing = payload.framing;
+      if (typeof payload.labelRules === 'boolean') config.labelRules = payload.labelRules;
       await saveConfig();
       sendStateToFrontend();
       break;
@@ -1109,6 +1124,7 @@ spindle.onFrontendMessage(async (payload: any, userId?: string) => {
         loadCoreModes: config.loadCoreModes,
         sortMode: config.sortMode,
         framing: config.framing,
+        labelRules: config.labelRules,
         modeOverrides: config.modeOverrides,
         presets: config.presets,
       };
@@ -1127,6 +1143,7 @@ spindle.onFrontendMessage(async (payload: any, userId?: string) => {
       if (typeof incoming.loadCoreModes === 'boolean') config.loadCoreModes = incoming.loadCoreModes;
       if (incoming.sortMode === 'group' || incoming.sortMode === 'flat') config.sortMode = incoming.sortMode;
       if (typeof incoming.framing === 'string') config.framing = incoming.framing;
+      if (typeof incoming.labelRules === 'boolean') config.labelRules = incoming.labelRules;
       // Validate shapes: a malformed entry would otherwise print "undefined"
       // into {{modes}} or crash Tidy.
       let skipped = 0;
@@ -1190,7 +1207,7 @@ spindle.onFrontendMessage(async (payload: any, userId?: string) => {
         enabled: true, loadCoreModes: true,
         sortMode: 'group',
         modeOverrides: {}, chatStates: {}, presets: preservedPresets,
-        framing: '', presetBlocks: preservedBlocks,
+        framing: '', labelRules: false, presetBlocks: preservedBlocks,
       };
       lastUndo = null;
       await saveConfig();

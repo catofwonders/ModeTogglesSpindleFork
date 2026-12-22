@@ -183,6 +183,20 @@ describe('{{modes}}', () => {
   });
 });
 
+describe('labelled layout', () => {
+  test('is off by default, and switches the text sent both ways', async () => {
+    const before = await macroHandler({ chatId: 'c1' });
+    await send({ type: 'update_settings', labelRules: true });
+    expect(config().labelRules).toBe(true);
+    const labelled = await macroHandler({ chatId: 'c1' });
+    expect(labelled.startsWith('[Setting rules]\n## ')).toBe(true);
+    await send({ type: 'request_preview' });
+    expect([...sent].reverse().find((p) => p.type === 'preview').text).toBe(labelled);
+    await send({ type: 'update_settings', labelRules: false });
+    expect(await macroHandler({ chatId: 'c1' })).toBe(before);
+  });
+});
+
 describe('keeping {{modes}} in a preset block', () => {
   test('only blocks that can hold text are offered', async () => {
     await send({ type: 'list_blocks', presetId: 'p1' });
