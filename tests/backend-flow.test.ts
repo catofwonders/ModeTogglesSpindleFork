@@ -75,6 +75,10 @@ const spindle = {
       setTimeout(() => emit('PRESET_CHANGED', { id: presetId }), 0);
       return { id: p.id };
     },
+    async getActive(chatId?: string) {
+      if (chatId === 'c1') return { preset_id: 'p-view', source: 'chat', source_id: 'c1', block_states: { 'v-main': false } };
+      return { preset_id: chatId === 'c2' ? 'p-view' : null, source: 'none', source_id: null, block_states: {} };
+    },
     async list() {
       const data = Array.from(presets.values()).map((p) => ({ id: p.id, name: p.name }));
       return { data, total: data.length };
@@ -253,6 +257,35 @@ describe('keeping {{modes}} in a preset block', () => {
     emit('PRESET_CHANGED', { id: 'p1' });
     await settle();
     expect(presets.get('p1')!.blocks[0].content).toBe('Be a narrator, v3.');
+  });
+});
+
+describe('what gets sent', () => {
+  const preview = async (chatId: string) => {
+    activeChat = chatId;
+    await send({ type: 'request_preview' });
+    activeChat = 'c1';
+    return [...sent].reverse().find((p) => p.type === 'preview');
+  };
+  test('is the same text the macro returns, and says where it is in the preset', async () => {
+    presets.set('p-view', {
+      id: 'p-view', name: 'View Preset', revision: 1,
+      blocks: [{ id: 'v-main', name: 'Main', content: 'Be a narrator. {{modes}}', enabled: true, marker: null }],
+    });
+    const p = await preview('c2');
+    expect(p.text).toBe(await macroHandler({ chatId: 'c2' }));
+    expect(p.text).not.toBe('');
+    expect(p.preset).toEqual({ status: 'found', name: 'View Preset', on: [{ name: 'Main', count: 1, notes: [] }], off: [] });
+    // c1's own choices switch that block off.
+    expect((await preview('c1')).preset).toMatchObject({ on: [], off: ['Main'] });
+    presets.delete('p-view');
+  });
+  test('a chat without a preset, and a Lumiverse that cannot tell', async () => {
+    expect((await preview('c3')).preset).toEqual({ status: 'none' });
+    const keep = (spindle.presets as any).getActive;
+    (spindle.presets as any).getActive = undefined;
+    expect((await preview('c1')).preset).toEqual({ status: 'unknown' });
+    (spindle.presets as any).getActive = keep;
   });
 });
 

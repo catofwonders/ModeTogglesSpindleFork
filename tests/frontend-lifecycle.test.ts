@@ -399,3 +399,53 @@ describe('typing in the Framing box', () => {
     teardown();
   });
 });
+
+describe('Show what gets sent', () => {
+  const dialogText = (preview: any) => {
+    const host = createHost();
+    const teardown = setup(host.ctx);
+    host.fromBackend(stateFor('c1', []));
+    host.fromBackend({ type: 'preview', enabled: true, text: '', ...preview });
+    const text = document.querySelector('.mt-modal')!.textContent!;
+    const warned = !!document.querySelector('.mt-modal .mt-notice');
+    const box = document.querySelector('.mt-modal textarea') as HTMLTextAreaElement | null;
+    const sent = box?.value;
+    teardown();
+    return { text, warned, sent };
+  };
+  const found = (on: any[], off: string[] = []) => ({ status: 'found', name: 'P', on, off });
+
+  test('once: shows the text, no warning', () => {
+    const r = dialogText({ text: '[F] {{user}} flies.', preset: found([{ name: 'Main', count: 1, notes: [] }]) });
+    expect(r).toMatchObject({ warned: false, sent: '[F] {{user}} flies.' });
+    expect(r.text).toContain('has {{modes}} once, in "Main"');
+  });
+  test('missing, off, or more than once: warns', () => {
+    expect(dialogText({ preset: found([]) })).toMatchObject({ warned: true });
+    expect(dialogText({ preset: found([], ['Old']) }).text).toContain('only in blocks that are off ("Old")');
+    const twice = dialogText({ preset: found([{ name: 'A', count: 1, notes: [] }, { name: 'B', count: 1, notes: ['sent as a user message'] }]) });
+    expect(twice.warned).toBe(true);
+    expect(twice.text).toContain('2 times');
+    expect(twice.text).toContain('"B" (sent as a user message)');
+  });
+  test('no modes on: says nothing is sent', () => {
+    expect(dialogText({ preset: { status: 'unknown' } }).text).toContain('No modes are on in this chat');
+  });
+
+  test('a redraw in the middle of a press waits, so the click is not lost', async () => {
+    const host = createHost();
+    const teardown = setup(host.ctx);
+    host.fromBackend(stateFor('c1', []));
+    const find = () => [...host.tabs[0].root.querySelectorAll('button')].find((b: any) => b.textContent === 'Show what gets sent') as HTMLElement;
+    const btn = find();
+    btn.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    host.fromBackend(stateFor('c1', ['Tone: Grim']));
+    expect(btn.isConnected).toBe(true);
+    btn.dispatchEvent(new Event('pointerup', { bubbles: true }));
+    btn.click();
+    expect(host.sent.at(-1).type).toBe('request_preview');
+    await sleep(250);
+    expect(find()).not.toBe(btn);
+    teardown();
+  });
+});

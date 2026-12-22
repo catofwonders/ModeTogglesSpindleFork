@@ -150,6 +150,29 @@ export function applyFraming(modesText: string, framing: string): string {
   return `${f}\n${modesText}`;
 }
 
+/** Where a preset's own blocks hold {{modes}}, for the "What gets sent" view. */
+export interface ModesPlacement {
+  /** Blocks that are on: how many times each has {{modes}}, and notes on when it is sent. */
+  on: Array<{ name: string; count: number; notes: string[] }>;
+  /** Names of blocks that have it but are off. */
+  off: string[];
+}
+
+/** `states`: the chat's own on/off choices per block id, which win over the preset's. */
+export function findModesTags(blocks: ReadonlyArray<BlockLike>, states: Record<string, boolean> = {}): ModesPlacement {
+  const out: ModesPlacement = { on: [], off: [] };
+  for (const b of blocks) {
+    // Placeholders (Chat History…) never send their own text.
+    if (!b || (b.marker && !TEXT_MARKERS.has(b.marker))) continue;
+    const count = (b.content || '').match(/\{\{\s*modes\s*\}\}/gi)?.length ?? 0;
+    if (count === 0) continue;
+    const name = b.name || '(unnamed)';
+    if ((states[b.id] ?? b.enabled) === false) out.off.push(name);
+    else out.on.push({ name, count, notes: blockNotes({ ...b, enabled: true }) });
+  }
+  return out;
+}
+
 /** Finds the picked block: by id, or else by name when exactly one pickable block has it. */
 export function findAssignedBlock<T extends BlockLike>(
   blocks: ReadonlyArray<T>,

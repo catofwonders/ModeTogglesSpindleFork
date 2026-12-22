@@ -28,6 +28,13 @@ interface StateUpdate {
 
 interface BlockOption { id: string; name: string; enabled: boolean; isCategory: boolean; notes?: string[]; hasModes?: boolean }
 
+interface Preview {
+  enabled: boolean;
+  text: string;
+  preset: { status: 'found'; name: string; on: Array<{ name: string; count: number; notes: string[] }>; off: string[] }
+    | { status: 'none' } | { status: 'unknown' };
+}
+
 interface ExportData {
   type: 'export_data';
   text: string;
@@ -59,7 +66,10 @@ export function setup(ctx: SpindleFrontendContext) {
   // Framing text typed but not confirmed saved by the backend yet.
   let framingDraft: string | null = null;
   let framingEl: HTMLTextAreaElement | null = null;
-  let renderAfterTyping = false;
+  let renderLater = false;
+  // A press inside the tab is under way. Leaving the Framing box saves it, and
+  // redrawing on that reply mid-press would swap the button and lose the click.
+  let pressing = false;
   let renderTimer: ReturnType<typeof setTimeout> | undefined;
 
   // Helper: send message to backend, always including chatId
@@ -148,6 +158,7 @@ export function setup(ctx: SpindleFrontendContext) {
     .mt-notice { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; font-size: ${fs(12)}; line-height: 1.45;
       border-radius: var(--lumiverse-radius, 8px); color: var(--lumiverse-warning, #f59e0b);
       background: var(--lumiverse-warning-015, rgba(245,158,11,0.15)); border: 1px solid var(--lumiverse-warning-020, rgba(245,158,11,0.2)); }
+    .mt-notice svg { flex-shrink: 0; margin-top: 2px; }
 
     /* ----- Drawer tab ----- */
     .mt-card { padding: 12px; border: 1px solid var(--lumiverse-border, rgba(147,112,219,0.12));
@@ -314,6 +325,16 @@ export function setup(ctx: SpindleFrontendContext) {
     if (presetList !== null) send({ type: 'list_presets' });
   }));
   renderSettingsTab();
+  const onPress = () => { pressing = true; };
+  const onRelease = () => { if (pressing) { pressing = false; renderSoon(); } };
+  tab.root.addEventListener('pointerdown', onPress);
+  document.addEventListener('pointerup', onRelease, true);
+  document.addEventListener('pointercancel', onRelease, true);
+  unsubs.push(() => {
+    tab.root.removeEventListener('pointerdown', onPress);
+    document.removeEventListener('pointerup', onRelease, true);
+    document.removeEventListener('pointercancel', onRelease, true);
+  });
 
   // ===== Input Bar Action: Quick Toggle Menu =====
   toggleAction = ctx.ui.registerInputBarAction({
@@ -368,6 +389,8 @@ export function setup(ctx: SpindleFrontendContext) {
       pickerBlockId = payload.selectedId && pickerBlocks!.some((b) => b.id === payload.selectedId)
         ? payload.selectedId : '';
       renderSettingsTab();
+    } else if (payload.type === 'preview') {
+      showPreview(payload as Preview);
     } else if (payload.type === 'import_preview') {
       showImportPreview(payload.text, payload.report);
     } else if (payload.type === 'tidy_report') {
@@ -565,12 +588,20 @@ export function setup(ctx: SpindleFrontendContext) {
     return (framingEl.getRootNode() as Document | ShadowRoot).activeElement === framingEl;
   }
 
+  // Catch up on a redraw that was put off, a moment later so a click that is
+  // just finishing still reaches its button.
+  function renderSoon() {
+    if (!renderLater) return;
+    clearTimeout(renderTimer);
+    renderTimer = setTimeout(renderSettingsTab, 200);
+  }
+
   function renderSettingsTab() {
     if (!tab) return;
     // Redrawing replaces the Framing box, which would drop the text, the
     // cursor and a half-typed Chinese/Japanese word. Wait until it's left.
-    if (isTypingFraming()) { renderAfterTyping = true; return; }
-    renderAfterTyping = false;
+    if (isTypingFraming() || pressing) { renderLater = true; return; }
+    renderLater = false;
     const root = tab.root as HTMLElement;
     root.innerHTML = '';
     const container = el('div', 'mt-root');
@@ -639,16 +670,12 @@ export function setup(ctx: SpindleFrontendContext) {
       framingDraft = framingInput.value;
       send({ type: 'update_settings', framing: framingInput.value });
     });
-    framingInput.addEventListener('blur', () => {
-      if (!renderAfterTyping) return;
-      // A moment later, so a click that left the box still reaches its button.
-      clearTimeout(renderTimer);
-      renderTimer = setTimeout(renderSettingsTab, 200);
-    });
+    framingInput.addEventListener('blur', renderSoon);
     framingWrap.append(framingLabel, framingInput);
     prompt.appendChild(framingWrap);
     prompt.appendChild(richText(el('p', 'mt-hint'),
       'Sent around your modes. Put {{modes}} where they go, or leave it out to add them at the end. Leave empty if your preset already frames {{modes}}.'));
+    prompt.appendChild(button('Show what gets sent', 'mt-btn-block', () => send({ type: 'request_preview' })));
     container.appendChild(prompt);
 
     // {{modes}} kept inside a chosen block, per preset
@@ -1361,6 +1388,73 @@ export function setup(ctx: SpindleFrontendContext) {
     } catch (e) {
       // User cancelled or error
     }
+  }
+
+  // ===== What gets sent =====
+  // Where {{modes}} is in the chat's preset, in words. `warn` = the modes
+  // aren't sent, or are sent more than once.
+  function placementText(p: Preview['preset']): { text: string; warn: boolean } {
+    if (p.status === 'none') return { text: 'This chat uses no preset, so there is nowhere for {{modes}} to be sent from.', warn: true };
+    if (p.status === 'unknown') return { text: 'Couldn\'t check this chat\'s preset. It needs the "presets" permission and a recent Lumiverse.', warn: true };
+    const total = p.on.reduce((n, b) => n + b.count, 0);
+    const off = p.off.length ? ` It's also in a block that is off: ${p.off.map((n) => `"${n}"`).join(', ')}.` : '';
+    if (total === 0) {
+      return {
+        text: p.off.length
+          ? `In your preset "${p.name}", {{modes}} is only in blocks that are off (${p.off.map((n) => `"${n}"`).join(', ')}), so your modes aren't sent.`
+          : `None of the blocks in your preset "${p.name}" have {{modes}}, so your modes aren't sent.`,
+        warn: true,
+      };
+    }
+    const where = p.on.map((b) =>
+      `"${b.name}"${b.count > 1 ? ` (${b.count} times)` : ''}${b.notes.length ? ` (${b.notes.join(', ')})` : ''}`).join(', ');
+    return total === 1
+      ? { text: `Your preset "${p.name}" has {{modes}} once, in ${where}.${off}`, warn: false }
+      : { text: `Your preset "${p.name}" has {{modes}} ${total} times, so your modes may be sent more than once: ${where}.${off}`, warn: true };
+  }
+
+  async function copyFrom(box: HTMLTextAreaElement): Promise<boolean> {
+    try {
+      await navigator.clipboard.writeText(box.value);
+      return true;
+    } catch {
+      // Browsers only offer the clipboard on https; this also works on http.
+      box.focus();
+      box.select();
+      try { return document.execCommand('copy'); } catch { return false; }
+    }
+  }
+
+  function showPreview(p: Preview) {
+    if (dialogAlreadyOpen('preview')) return;
+    const d = openDialog('What gets sent', 560, 'preview');
+    const { text, warn } = placementText(p.preset);
+    if (warn) {
+      const notice = el('div', 'mt-notice');
+      notice.insertAdjacentHTML('afterbegin', icon('alert', 14));
+      notice.appendChild(richText(el('span'), text));
+      addToDialog(d, notice);
+    } else {
+      addToDialog(d, richText(el('p', 'mt-hint'), text));
+    }
+    if (!p.text) {
+      addToDialog(d, richText(el('p'), p.enabled
+        ? 'No modes are on in this chat, so {{modes}} sends nothing, framing included.'
+        : 'Mode Toggles is off, so {{modes}} sends nothing.'));
+    } else {
+      const box = el('textarea', 'mt-textarea');
+      box.readOnly = true;
+      box.rows = 14;
+      box.value = p.text;
+      box.setAttribute('aria-label', 'Text sent in place of {{modes}}');
+      addToDialog(d, box, el('p', 'mt-hint',
+        'This text replaces {{modes}} for the model. Macros such as {{user}} are shown as written; Lumiverse fills them in when it sends.'));
+      const copy = button('Copy', '', async () => {
+        copy.textContent = await copyFrom(box) ? 'Copied' : 'Couldn\'t copy';
+      });
+      d.footer.appendChild(copy);
+    }
+    d.footer.appendChild(button('Close', 'mt-btn-primary', () => d.close()));
   }
 
   // ===== Presets Dialog =====

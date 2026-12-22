@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import {
+import { findModesTags,
   applyFraming, findAssignedBlock, hasModesTag, pickableBlocks, withModesTag, withoutAddedModesTag,
 } from '../src/preset-blocks';
 
@@ -84,5 +84,26 @@ describe('applyFraming', () => {
   });
   test('$ in a mode description is kept literally', () => {
     expect(applyFraming('costs $1 and $&', '{{modes}}')).toBe('costs $1 and $&');
+  });
+});
+
+describe('findModesTags', () => {
+  const block = (id: string, content: string, extra = {}) => ({ id, name: id, content, enabled: true, marker: null, ...extra });
+
+  test('counts it in blocks that are on, and lists blocks that are off', () => {
+    expect(findModesTags([
+      block('a', 'x {{modes}}'), block('b', '{{ Modes }} {{modes}}'), block('c', 'none'),
+      block('d', '{{modes}}', { enabled: false }), block('hist', '{{modes}}', { marker: 'chat_history' }),
+    ])).toEqual({
+      on: [{ name: 'a', count: 1, notes: [] }, { name: 'b', count: 2, notes: [] }],
+      off: ['d'],
+    });
+  });
+
+  test("the chat's own on/off choices win over the preset's", () => {
+    const blocks = [block('a', '{{modes}}'), block('b', '{{modes}}', { enabled: false })];
+    const r = findModesTags(blocks, { a: false, b: true });
+    expect(r.on.map((b) => b.name)).toEqual(['b']);
+    expect(r.off).toEqual(['a']);
   });
 });

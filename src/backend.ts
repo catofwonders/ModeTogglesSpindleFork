@@ -4,7 +4,7 @@ import { familyOf, naturalCompare } from './search';
 import { ChatModeStore, createWriteQueue, type ChatModes } from './chat-store';
 import {
   applyFraming, blockNotes, editBlockContent, findAssignedBlock, pickableBlocks, withModesTag, withoutAddedModesTag,
-  hasModesTag, type BlockAssignment, type BlockLike, type PresetIO,
+  findModesTags, hasModesTag, type BlockAssignment, type BlockLike, type PresetIO,
 } from './preset-blocks';
 
 // ===== Safe Toast Helper =====
@@ -855,6 +855,22 @@ async function removeModesFromPreset(presetId: string, assignment: BlockAssignme
   }
 }
 
+// The preset this chat generates with, and where {{modes}} is in it.
+async function describeActivePreset(chatId: string): Promise<Record<string, unknown>> {
+  try {
+    const active = await spindle.presets.getActive(isRealChat(chatId) ? chatId : undefined, currentUserId);
+    if (!active.preset_id) return { status: 'none' };
+    const preset = await spindle.presets.get(active.preset_id, currentUserId);
+    if (!preset) return { status: 'none' };
+    const blocks = (preset.prompt_order || []) as unknown as BlockLike[];
+    return { status: 'found', name: preset.name, ...findModesTags(blocks, active.block_states) };
+  } catch (e) {
+    // No "presets" permission, or a Lumiverse without presets.getActive.
+    spindle.log.info(`Could not check this chat's preset: ${e}`);
+    return { status: 'unknown' };
+  }
+}
+
 async function listAllPresets(): Promise<Array<{ id: string; name: string }>> {
   const out: Array<{ id: string; name: string }> = [];
   const limit = 200;
@@ -885,6 +901,18 @@ spindle.onFrontendMessage(async (payload: any, userId?: string) => {
   switch (payload.type) {
     case 'request_state': {
       sendStateToFrontend();
+      break;
+    }
+
+    case 'request_preview': {
+      // The same text the {{modes}} macro returns. {{user}} and other macros
+      // stay as written: Lumiverse fills them in when it builds the prompt.
+      spindle.sendToFrontend({
+        type: 'preview',
+        enabled: config.enabled,
+        text: applyFraming(buildModesRawText(chatId), config.framing),
+        preset: await describeActivePreset(chatId),
+      });
       break;
     }
 

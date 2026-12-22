@@ -62,6 +62,12 @@ The **Framing** box in the drawer tab holds text that is sent together with your
 
 Leave it empty if your preset already has framing written around `{{modes}}`, or the framing is sent twice.
 
+## Seeing what gets sent
+
+**Show what gets sent**, under the Framing box, shows the text that replaces `{{modes}}` in the chat you have open: your framing with the active modes in it. Macros such as `{{user}}` are shown as written, because Lumiverse fills them in when it sends.
+
+It also says where `{{modes}}` is in the preset this chat uses, and warns you when it isn't in any block that is on, or is there more than once. Only the preset's own blocks are checked, not character cards or world info.
+
 ## Keeping `{{modes}}` inside a preset block (optional)
 
 Instead of a separate block that only holds `{{modes}}`, you can have the modes sent as part of one of the preset's own blocks, for example the block with its main instructions. In the drawer tab, under **Keep {{modes}} inside a preset block**:
@@ -101,6 +107,7 @@ The **Mode Toggles** tab in the drawer contains:
 - **Load Core (Default) Modes**: show or hide the built-in modes (your custom modes stay)
 - **Mode list order**: by group or one flat A→Z list
 - **Framing** (see above)
+- **Show what gets sent** (see above)
 - **Keep {{modes}} inside a preset block** (see above)
 - **Remove All Custom Modes**
 - **Reset to Defaults**: clears custom modes, the framing and every chat's toggles; presets and preset-block choices are kept
