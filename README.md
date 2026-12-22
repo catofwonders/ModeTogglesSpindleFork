@@ -103,7 +103,8 @@ Click the **microchip icon** in the input bar to open the menu.
 - **+ Add New**: create a custom mode (name, group, description).
 - **Export Modes / Import Modes**: save or load your custom modes as a `.txt` file. Export lets you pick which groups to include (all are ticked by default). Import first shows a preview of what will be added, changed, renamed or removed, then lets you choose:
   - **Add**: imports the file and leaves everything else as it is.
-  - **Replace**: also makes the file's groups match the file exactly. Custom modes in those groups that the file no longer contains are removed, and a mode whose name changed but whose description didn't is treated as a rename, so its chat toggles and presets move to the new name. Other groups and edited built-in modes are never touched.
+  - **Replace**: also cleans up the families in the file. Levels of those families that the file no longer contains are deleted, and a mode whose name changed but whose description didn't is treated as a rename, so its chat toggles and presets move to the new name. Other groups and edited built-in modes are never touched. Your other modes in the same groups stay too, unless you tick **Also delete the other modes**; only do that when the file is your complete list. Before deleting anything it says how many modes will go and asks again.
+  - **Bring back**: modes deleted by Replace are kept until the next Replace that deletes something. **Deleted by Replace** in the drawer tab puts them back, switched on in the chats where they were on.
 - **Disable All**: turn off every active mode in this chat (undoable).
 - **Random**: turn on one random inactive mode.
 - **Presets**: save, load, merge, rename and delete presets.

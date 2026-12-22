@@ -24,6 +24,8 @@ interface StateUpdate {
     framing: string;
     labelRules: boolean;
   };
+  // How many modes the last Replace deleted that can be brought back.
+  deletedModes?: number;
   presetBlocks: Array<{ presetId: string; presetName: string; blockName: string }>;
 }
 
@@ -738,6 +740,15 @@ export function setup(ctx: SpindleFrontendContext) {
     }
     container.appendChild(blocks);
 
+    // Modes the last Replace deleted
+    if (s.deletedModes) {
+      const gone = card('Deleted by Replace');
+      gone.appendChild(el('p', 'mt-hint', `Your last Replace import deleted ${s.deletedModes} mode${s.deletedModes === 1 ? '' : 's'}. Bringing them back also switches them on again in the chats where they were on. Nothing else changes.`));
+      gone.appendChild(button(`Bring back ${s.deletedModes} mode${s.deletedModes === 1 ? '' : 's'}`, 'mt-btn-primary mt-btn-block',
+        () => send({ type: 'restore_deleted_modes' }), 'undo'));
+      container.appendChild(gone);
+    }
+
     // Reset
     const danger = card('Reset', 'mt-card-danger');
     const row = el('div', 'mt-row');
@@ -1318,7 +1329,7 @@ export function setup(ctx: SpindleFrontendContext) {
 
   function showImportPreview(text: string, r: {
     valid: number; errors: number; groups: string[]; added: number; updated: number;
-    unchanged: number; renamed: Array<{ from: string; to: string }>; removed: string[];
+    unchanged: number; renamed: Array<{ from: string; to: string }>; removed: string[]; others: string[];
   }) {
     if (r.valid === 0) {
       showThemedAlert(r.errors > 0
@@ -1339,9 +1350,10 @@ export function setup(ctx: SpindleFrontendContext) {
     addToDialog(d, stats);
     if (r.errors) addToDialog(d, el('p', 'mt-error', `${r.errors} line(s) skipped: format errors`));
 
-    const hasReplaceWork = r.renamed.length > 0 || r.removed.length > 0;
+    const hasReplaceWork = r.renamed.length > 0 || r.removed.length > 0 || r.others.length > 0;
+    let deleteOthers: HTMLInputElement | null = null;
     if (hasReplaceWork) {
-      addToDialog(d, el('p', '', 'Add imports the file and leaves everything else. Replace also cleans up modes in those groups that the file no longer has:'));
+      addToDialog(d, el('p', '', 'Add imports the file and deletes nothing. Replace also deletes old levels of the families in this file, and moves renamed modes to their new name.'));
       const box = el('div', 'mt-scroll-box');
       if (r.renamed.length) {
         box.appendChild(el('div', '', `${r.renamed.length} rename${r.renamed.length === 1 ? '' : 's'}: the old name is removed and its chat toggles and presets move to the new one (Add would keep both).`));
@@ -1351,20 +1363,42 @@ export function setup(ctx: SpindleFrontendContext) {
         box.appendChild(ul);
       }
       if (r.removed.length) {
-        box.appendChild(el('div', '', `${r.removed.length} removed:`));
+        box.appendChild(el('div', '', `${r.removed.length} deleted, because this file has their family without them:`));
         const ul = el('ul');
         for (const n of r.removed.slice(0, 8)) ul.appendChild(el('li', '', n));
         if (r.removed.length > 8) ul.appendChild(el('li', '', `…and ${r.removed.length - 8} more`));
         box.appendChild(ul);
       }
-      addToDialog(d, box, el('p', 'mt-hint', 'Other groups and edited built-in modes are not touched.'));
+      if (box.childElementCount) addToDialog(d, box);
+      if (r.others.length) {
+        const label = el('label', 'mt-check');
+        deleteOthers = el('input');
+        deleteOthers.type = 'checkbox';
+        label.append(deleteOthers, el('span', 'mt-check-label',
+          `Also delete the ${r.others.length} other mode${r.others.length === 1 ? '' : 's'} in ${r.groups.join(', ')} that ${r.others.length === 1 ? 'isn\'t' : 'aren\'t'} in this file`));
+        addToDialog(d, label, el('p', 'mt-hint', 'Leave this off unless the file is your complete list.'));
+      }
+      addToDialog(d, el('p', 'mt-hint', 'Other groups and edited built-in modes are not touched.'));
     } else {
       addToDialog(d, el('p', 'mt-hint', 'Nothing would be renamed or removed, so Add and Replace do the same thing.'));
     }
 
     d.footer.append(button('Cancel', '', () => d.close()));
     if (hasReplaceWork) {
-      d.footer.append(button('Replace', 'mt-btn-warning', () => { send({ type: 'import_modes', text, mode: 'replace' }); d.close(); }));
+      const replaceBtn = button('Replace', 'mt-btn-warning', () => {
+        const all = !!deleteOthers?.checked;
+        const count = r.removed.length + (all ? r.others.length : 0);
+        const go = () => { send({ type: 'import_modes', text, mode: 'replace', deleteOthers: all }); d.close(); };
+        if (count === 0) { go(); return; }
+        showThemedConfirm(`Delete ${count} of your modes? They can be brought back in the Mode Toggles tab until the next Replace that deletes something.`, go, `Delete ${count}`);
+      });
+      const label = () => {
+        const count = r.removed.length + (deleteOthers?.checked ? r.others.length : 0);
+        replaceBtn.textContent = count ? `Replace and delete ${count}` : 'Replace';
+      };
+      deleteOthers?.addEventListener('change', label);
+      label();
+      d.footer.append(replaceBtn);
     }
     d.footer.append(button('Add', 'mt-btn-primary', () => { send({ type: 'import_modes', text, mode: 'add' }); d.close(); }));
   }

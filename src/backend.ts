@@ -131,7 +131,7 @@ async function saveChat(chatId: string): Promise<void> {
 // Every chat that has modes, from Lumiverse's chat list plus any old entries
 // still in config.json. `change` edits the modes in place and returns true
 // when it changed something; changed chats are saved.
-async function forEachChatWithModes(change: (modes: ChatModes) => boolean): Promise<void> {
+async function forEachChatWithModes(change: (modes: ChatModes, chatId: string) => boolean): Promise<void> {
   await chatStore.flush();
   // Move old entries into their chats first, so they're edited in one place.
   for (const chatId of Object.keys(config.chatStates)) await loadChat(chatId);
@@ -148,15 +148,15 @@ async function forEachChatWithModes(change: (modes: ChatModes) => boolean): Prom
     for (const chat of page.data) {
       if (!chatStore.isLoaded(chat.id) && !Array.isArray(chat.metadata?.mode_toggles)) continue;
       const modes = await chatStore.load(chat.id);
-      if (change(modes)) await saveChat(chat.id);
+      if (change(modes, chat.id)) await saveChat(chat.id);
     }
     if (page.data.length < limit || offset + limit >= page.total) break;
   }
 
   // Old entries that couldn't be moved (chat unreachable right now).
   let legacyChanged = false;
-  for (const states of Object.values(config.chatStates)) {
-    if (change(states)) legacyChanged = true;
+  for (const [chatId, states] of Object.entries(config.chatStates)) {
+    if (change(states, chatId)) legacyChanged = true;
   }
   for (const [chatId, states] of Object.entries(config.chatStates)) {
     if (Object.keys(states).length === 0) { delete config.chatStates[chatId]; legacyChanged = true; }
@@ -208,6 +208,7 @@ async function readStoredConfig(): Promise<Partial<Config>> {
 async function loadConfig(): Promise<void> {
   config = { ...config, ...await readStoredConfig() };
   configLoaded = true;
+  await loadDeletedModes();
 
   // Backwards compat: ensure presets exists on old configs
   if (!config.presets) config.presets = {};
@@ -277,6 +278,41 @@ function saveConfig(): Promise<void> {
       spindle.log.error(`Failed to save config: ${e}`);
     }
   });
+}
+
+// ===== Modes deleted by Replace =====
+// Kept in their own file until the next Replace that deletes something, so
+// they can be brought back at any time, also after a restart.
+interface DeletedModes {
+  modes: Record<string, { description: string; group: string }>;
+  order: string[];                    // every custom mode's position before
+  chats: Record<string, string[]>;    // chat id -> deleted modes that were on
+}
+const DELETED_FILE = 'deleted-modes.json';
+let deletedModes: DeletedModes | null = null;
+
+async function loadDeletedModes(): Promise<void> {
+  try {
+    if (!await spindle.storage.exists(DELETED_FILE)) return;
+    const d = JSON.parse(await spindle.storage.read(DELETED_FILE));
+    if (d?.modes && Object.keys(d.modes).length > 0) {
+      deletedModes = { modes: d.modes, order: d.order ?? [], chats: d.chats ?? {} };
+    }
+  } catch (e) {
+    spindle.log.warn(`Could not read ${DELETED_FILE}: ${e}`);
+  }
+}
+
+/** Throws when it can't be written: then nothing may be deleted. */
+async function storeDeletedModes(d: DeletedModes | null): Promise<void> {
+  await spindle.storage.setJson('deleted-modes.new.json', d ?? {});
+  await spindle.storage.move('deleted-modes.new.json', DELETED_FILE);
+  deletedModes = d;
+}
+
+/** Modes from the last Replace that are still gone. A mode made again since is left alone. */
+function modesToBringBack(): string[] {
+  return Object.keys(deletedModes?.modes ?? {}).filter((n) => !config.modeOverrides[n]);
 }
 
 // ===== Chat Resolution =====
@@ -407,7 +443,11 @@ interface ImportPlan {
   updated: string[];
   unchanged: string[];
   renames: Array<[string, string]>; // [old name, new name]; only applied by Replace
-  removed: string[];                 // only applied by Replace
+  // Modes missing from the file, in families the file has: deleted by Replace.
+  removed: string[];
+  // Everything else in the file's groups that isn't in the file. A file often
+  // holds only part of a group, so these go only when asked for as well.
+  others: string[];
 }
 
 function parseImportText(text: string): { entries: ImportEntry[]; errors: number } {
@@ -491,8 +531,12 @@ function planImport(text: string): ImportPlan {
     if (olds.length === 1 && news && news.length === 1) renames.push([olds[0], news[0]]);
   }
   const renamedOld = new Set(renames.map(([o]) => o));
-  const removed = stale.filter((n) => !renamedOld.has(n));
-  return { entries, errors, groups, added, updated, unchanged, renames, removed };
+  const gone = stale.filter((n) => !renamedOld.has(n));
+  const fileFamilies = new Set(entries.map((e) => familyOf(e.name)?.toLowerCase()).filter(Boolean));
+  const inFileFamily = (n: string) => fileFamilies.has(familyOf(n)?.toLowerCase());
+  const removed = gone.filter(inFileFamily);
+  const others = gone.filter((n) => !inFileFamily(n));
+  return { entries, errors, groups, added, updated, unchanged, renames, removed, others };
 }
 
 // ===== Tidiness / Order Helpers =====
@@ -608,6 +652,7 @@ function sendStateToFrontend(): void {
       framing: config.framing,
       labelRules: config.labelRules,
     },
+    deletedModes: modesToBringBack().length,
     presetBlocks: Object.entries(config.presetBlocks)
       .map(([presetId, a]) => ({ presetId, presetName: a.presetName, blockName: a.blockName }))
       .sort((a, b) => a.presetName.localeCompare(b.presetName)),
@@ -1022,6 +1067,7 @@ spindle.onFrontendMessage(async (payload: any, userId?: string) => {
           unchanged: plan.unchanged.length,
           renamed: plan.renames.map(([from, to]) => ({ from, to })),
           removed: plan.removed,
+          others: plan.others,
         },
       });
       break;
@@ -1030,7 +1076,25 @@ spindle.onFrontendMessage(async (payload: any, userId?: string) => {
     case 'import_modes': {
       const plan = planImport(String(payload.text || ''));
       const replace = payload.mode === 'replace';
+      const toDelete = !replace ? [] : payload.deleteOthers === true ? [...plan.removed, ...plan.others] : plan.removed;
       const keysBefore = Object.keys(config.modeOverrides);
+      if (toDelete.length > 0) {
+        // Keep a copy first. Without one, nothing is imported or deleted.
+        const copy: DeletedModes = { modes: {}, order: keysBefore, chats: {} };
+        for (const name of toDelete) copy.modes[name] = { ...config.modeOverrides[name] };
+        try {
+          await forEachChatWithModes((modes, id) => {
+            const on = toDelete.filter((n) => modes[n]);
+            if (on.length > 0) copy.chats[id] = on;
+            return false;
+          });
+          await storeDeletedModes(copy);
+        } catch (e) {
+          spindle.log.error(`Import stopped: could not keep a copy of the modes to delete: ${e}`);
+          toast.error('Import stopped: the modes to delete could not be backed up first. Nothing was changed.');
+          return;
+        }
+      }
       for (const e of plan.entries) {
         config.modeOverrides[e.name] = { description: e.description, group: normalizeGroup(e.group) };
       }
@@ -1045,19 +1109,18 @@ spindle.onFrontendMessage(async (payload: any, userId?: string) => {
           delete config.modeOverrides[from];
           renamedCount++;
         }
-        // Remove custom modes from the file's groups that the file no longer contains.
-        for (const name of plan.removed) {
+        for (const name of toDelete) {
           delete config.modeOverrides[name];
           removedCount++;
         }
         // Apply both to every chat's toggles.
-        if (plan.renames.length > 0 || plan.removed.length > 0) {
+        if (plan.renames.length > 0 || toDelete.length > 0) {
           await forEachChatWithModes((modes) => {
             let changed = false;
             for (const [from, to] of plan.renames) {
               if (modes[from]) { modes[to] = modes[from]; delete modes[from]; changed = true; }
             }
-            for (const name of plan.removed) {
+            for (const name of toDelete) {
               if (modes[name]) { delete modes[name]; changed = true; }
             }
             return changed;
@@ -1069,7 +1132,7 @@ spindle.onFrontendMessage(async (payload: any, userId?: string) => {
         const fileNames = new Set(plan.entries.map((e) => e.name));
         const replaced = new Set<string>([
           ...plan.renames.map(([from]) => from),
-          ...plan.removed,
+          ...toDelete,
         ]);
         const rebuilt: Config['modeOverrides'] = {};
         let placed = false;
@@ -1094,13 +1157,43 @@ spindle.onFrontendMessage(async (payload: any, userId?: string) => {
       if (plan.added.length) parts.push(`${plan.added.length} added`);
       if (plan.updated.length) parts.push(`${plan.updated.length} updated`);
       if (renamedCount) parts.push(`${renamedCount} renamed`);
-      if (removedCount) parts.push(`${removedCount} removed`);
+      if (removedCount) parts.push(`${removedCount} deleted (you can bring them back in the Mode Toggles tab)`);
       if (parts.length) toast.success(`Import: ${parts.join(', ')}`);
       else if (plan.entries.length) toast.info('Import: everything was already up to date');
       if (plan.errors > 0) toast.warning(`${plan.errors} line(s) skipped due to format errors`);
       if (plan.entries.length === 0 && plan.errors === 0) {
         toast.warning('No modes found. Each line should look like: Name - Group - Description');
       }
+      break;
+    }
+
+    case 'restore_deleted_modes': {
+      const names = modesToBringBack();
+      if (!deletedModes || names.length === 0) { toast.info('Nothing to bring back'); return; }
+      const { modes, order, chats } = deletedModes;
+      for (const n of names) config.modeOverrides[n] = modes[n];
+      // Back in their old places, since the stored order is the order they're
+      // sent in. Modes made since then stay at the end.
+      const sorted: Config['modeOverrides'] = {};
+      for (const n of [...order, ...Object.keys(config.modeOverrides)]) {
+        if (config.modeOverrides[n]) sorted[n] = config.modeOverrides[n];
+      }
+      config.modeOverrides = sorted;
+      await saveConfig();
+      const back = new Set(names);
+      for (const [id, on] of Object.entries(chats)) {
+        try {
+          await loadChat(id);
+          const state = getChatState(id);
+          for (const n of on) if (back.has(n)) state[n] = { status: 'ON' };
+          await saveChat(id);
+        } catch (e) {
+          spindle.log.warn(`Could not switch modes back on in chat ${id}: ${e}`);
+        }
+      }
+      try { await storeDeletedModes(null); } catch (e) { spindle.log.warn(`Could not clear ${DELETED_FILE}: ${e}`); }
+      sendStateToFrontend();
+      toast.success(`${names.length} mode${names.length === 1 ? '' : 's'} brought back`);
       break;
     }
 

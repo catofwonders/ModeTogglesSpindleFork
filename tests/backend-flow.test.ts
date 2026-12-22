@@ -311,6 +311,50 @@ describe('changes that touch every chat', () => {
     });
     expect(chats.get('c2')!.mode_toggles).toEqual(['New Name']);
   });
+  test('Replace with a file holding part of a group leaves the rest of the group', async () => {
+    const add = (text: string, extra = {}) => send({ type: 'import_modes', mode: 'add', text, ...extra });
+    await add('Fog 0: How - Big - A.\nFog 1: Thin - Big - B.\nFog 2: Thick - Big - C.\nRain 1: Light - Big - D.\nLoose - Big - E.');
+    await send({ type: 'toggle_mode', modeName: 'Fog 2: Thick' });
+    await send({ type: 'toggle_mode', modeName: 'Loose' });
+    const before = Object.keys(config().modeOverrides);
+    const file = 'Fog 0: How - Big - A.\nFog 1: Thin - Big - B.\nSnow 1: Soft - Big - F.';
+    await send({ type: 'import_preview', text: file });
+    const report = [...sent].reverse().find((p) => p.type === 'import_preview').report;
+    expect(report.removed).toEqual(['Fog 2: Thick']);
+    expect(report.others).toEqual(['Rain 1: Light', 'Loose']);
+
+    await send({ type: 'import_modes', mode: 'replace', text: file });
+    expect(config().modeOverrides['Fog 2: Thick']).toBeUndefined();
+    expect(config().modeOverrides['Rain 1: Light']).toBeDefined();
+    expect(config().modeOverrides.Loose).toBeDefined();
+
+    // Everything else in the group goes only when asked for, and comes back.
+    await send({ type: 'restore_deleted_modes' });
+    await send({ type: 'import_modes', mode: 'replace', deleteOthers: true, text: file });
+    expect(Object.keys(config().modeOverrides).filter((n) => /Fog 2|Rain|Loose/.test(n))).toEqual([]);
+    expect(chats.get('c1')!.mode_toggles).not.toContain('Loose');
+    expect([...sent].reverse().find((p) => p.type === 'state_update').deletedModes).toBe(3);
+
+    await send({ type: 'restore_deleted_modes' });
+    expect(Object.keys(config().modeOverrides).filter((n) => n !== 'Snow 1: Soft')).toEqual(before);
+    expect(config().modeOverrides.Loose).toEqual({ description: 'E.', group: 'Big' });
+    expect(chats.get('c1')!.mode_toggles).toEqual(expect.arrayContaining(['Fog 2: Thick', 'Loose']));
+    expect([...sent].reverse().find((p) => p.type === 'state_update').deletedModes).toBe(0);
+    for (const n of ['Fog 0: How', 'Fog 1: Thin', 'Fog 2: Thick', 'Rain 1: Light', 'Loose', 'Snow 1: Soft']) await send({ type: 'delete_mode', name: n });
+  });
+  test('if the copy cannot be kept, Replace deletes nothing', async () => {
+    await send({ type: 'import_modes', mode: 'add', text: 'Fog 1: Thin - Big - B.\nFog 2: Thick - Big - C.' });
+    const before = JSON.stringify(config());
+    const keep = spindle.storage.setJson;
+    spindle.storage.setJson = async (path: string, value: unknown) => {
+      if (path.startsWith('deleted-modes')) throw new Error('disk full');
+      return keep(path, value);
+    };
+    await send({ type: 'import_modes', mode: 'replace', text: 'Fog 1: Thin - Big - Changed.' });
+    spindle.storage.setJson = keep;
+    expect(JSON.stringify(config())).toBe(before);
+    for (const n of ['Fog 1: Thin', 'Fog 2: Thick']) await send({ type: 'delete_mode', name: n });
+  });
   test('deleting a custom mode removes it from every chat', async () => {
     await send({ type: 'delete_mode', name: 'Power 1: Flight' });
     expect(chats.get('c1')!.mode_toggles).toEqual(['Power 0: Rules']);
